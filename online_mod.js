@@ -1,4 +1,4 @@
-//23.08.2026 - Ororo movie subscription status
+//19.12.2026 - Sync CDNVideoHub playlist and video requests
 
 (function () {
     'use strict';
@@ -8779,12 +8779,19 @@
       var select_title = '';
       var prefer_http = Lampa.Storage.field('online_mod_prefer_http') === true;
       var prox = component.proxy('cdnvideohub');
+      var host = atob('aHR0cHM6Ly9iMS5sb2Z0ZmlsbTMubGluaw==');
+      var ref = host + '/';
       var user_agent = Utils.baseUserAgent();
+      var headers = Lampa.Platform.is('android') ? {
+        'Origin': host,
+        'Referer': ref,
+        'User-Agent': user_agent
+      } : {};
       var prox_enc = '';
 
       if (prox) {
-        prox_enc += 'param/Origin=/';
-        prox_enc += 'param/Referer=/';
+        prox_enc += 'param/Origin=' + encodeURIComponent(host) + '/';
+        prox_enc += 'param/Referer=' + encodeURIComponent(ref) + '/';
         prox_enc += 'param/User-Agent=' + encodeURIComponent(user_agent) + '/';
       }
 
@@ -8810,15 +8817,19 @@
           return;
         }
 
-        var url = Lampa.Utils.addUrlComponent(embed + atob('cGxheWxpc3Q/cHViPTEyJmFnZ3I9a3A='), 'id=' + kinopoisk_id);
+        var url = Lampa.Utils.addUrlComponent(embed + atob('cGxheWxpc3Q/cHViPTIwNTgmYWdncj1rcA=='), 'id=' + kinopoisk_id);
+        url = Lampa.Utils.addUrlComponent(url, 'inct=true');
         network.clear();
         network.timeout(10000);
         network["native"](component.proxyLink(url, prox, prox_enc), function (json) {
-          parse(json);
+          if (extract) parse(json);
         }, function (a, c) {
+          if (!extract) return;
           if (a.status == 500 && !a.responseText || a.status == 0 && a.statusText !== 'timeout') {
             parse(null);
           } else component.empty(network.errorDecode(a, c));
+        }, false, {
+          headers: headers
         });
       };
 
@@ -8863,14 +8874,14 @@
 
 
       this.destroy = function () {
-        network.clear();
         extract = null;
+        network.clear();
       };
 
       function parse(json) {
         component.loading(false);
 
-        if (json && json.items && json.items.forEach) {
+        if (json && json.items && json.items.length && json.items.forEach) {
           var seasons = [];
           var items = json.items;
           items.sort(function (a, b) {
@@ -8903,9 +8914,10 @@
             }
           });
           extract = {
-            title_name: json.title_name || select_title,
+            title_name: json.titleName || json.title_name || select_title,
             items: items,
-            seasons: seasons
+            seasons: seasons,
+            vt: json.vt || ''
           };
           filter();
           append(filtred());
@@ -9080,13 +9092,20 @@
        */
 
 
-      function getStream(element, call, error) {
+      function getStream(element, vt, call, error) {
+        if (!extract) return error();
         if (element.stream) return call(element);
         if (!element.data_id) return error();
         var url = embed + 'video/' + element.data_id;
+
+        if (vt) {
+          url = Lampa.Utils.addUrlComponent(url, 'vt=' + vt);
+        }
+
         network.clear();
         network.timeout(10000);
         network["native"](component.proxyLink(url, prox, prox_enc), function (json) {
+          if (!extract) return error();
           if (json && json.sources) {
             var file = '',
                 quality = false;
@@ -9108,6 +9127,8 @@
           } else error();
         }, function (a, c) {
           error();
+        }, false, {
+          headers: headers
         });
       }
       /**
@@ -9116,6 +9137,8 @@
 
 
       function append(items) {
+        // Отложенный запрос серии должен использовать vt своего плейлиста.
+        var vt = extract.vt;
         component.reset();
         var viewed = Lampa.Storage.cache('online_view', 5000, []);
         items.forEach(function (element) {
@@ -9135,7 +9158,7 @@
             if (element.loading) return;
             if (object.movie.id) Lampa.Favorite.add('history', object.movie, 100);
             element.loading = true;
-            getStream(element, function (element) {
+            getStream(element, vt, function (element) {
               element.loading = false;
               var first = {
                 url: component.getDefaultQuality(element.qualitys, element.stream),
@@ -9153,7 +9176,7 @@
                   } else {
                     var cell = {
                       url: function url(call) {
-                        getStream(elem, function (elem) {
+                        getStream(elem, vt, function (elem) {
                           cell.url = component.getDefaultQuality(elem.qualitys, elem.stream);
                           cell.quality = component.renameQualityMap(elem.qualitys);
                           call();
@@ -9180,7 +9203,7 @@
               }
             }, function () {
               element.loading = false;
-              Lampa.Noty.show(Lampa.Lang.translate('online_mod_nolink'));
+              if (extract) Lampa.Noty.show(Lampa.Lang.translate('online_mod_nolink'));
             });
           });
           component.append(item);
@@ -9190,13 +9213,13 @@
             viewed: viewed,
             hash_file: hash_file,
             file: function file(call) {
-              getStream(element, function (element) {
+              getStream(element, vt, function (element) {
                 call({
                   file: element.stream,
                   quality: element.qualitys
                 });
               }, function () {
-                Lampa.Noty.show(Lampa.Lang.translate('online_mod_nolink'));
+                if (extract) Lampa.Noty.show(Lampa.Lang.translate('online_mod_nolink'));
               });
             }
           });
@@ -14820,7 +14843,7 @@
       };
     }
 
-    var mod_version = '23.08.2026.2';
+    var mod_version = '19.12.2026';
     var isMSX = !!(window.TVXHost || window.TVXManager);
     var isTizen = navigator.userAgent.toLowerCase().indexOf('tizen') !== -1;
     var isIFrame = window.parent !== window;
